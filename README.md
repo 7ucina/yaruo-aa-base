@@ -1,130 +1,155 @@
 # yaruo-aa-base
 
-Character-level 2D-RoPE language models trained from scratch to generate Japanese **Shift_JIS ASCII Art (AA)** on [`1anon8anon1/yaruo-mlt-aa`](https://huggingface.co/datasets/1anon8anon1/yaruo-mlt-aa) (1.66B characters across 2.38M AA pieces).
+Two language models trained from scratch to draw Japanese **Shift_JIS ASCII art (AA)** one character at a time.
 
-Pretrained weights for both models (`yaruo-aa-195m` and `yaruo-aa-63m`) are hosted on HuggingFace at **[`7ucina/yaruo-aa-base`](https://huggingface.co/7ucina/yaruo-aa-base)** and download automatically when running `sample.py` or `generate_gallery.py`.
+<p align="center">
+  <a href="assets/showcase/01_195m_yukkuri_duo.png"><img src="assets/showcase/01_195m_yukkuri_duo.png" width="680" alt="Yukkuri Reimu and Marisa under a speech bubble that says ゆっくりしていってね！！！ (Take it easy!!!), drawn by the 195M model"></a>
+</p>
 
----
+[Quickstart](#quickstart) · [Gallery](#gallery) · [How it works](#how-it-works) · [Results](#results) · [Training](#training) · [Weights](https://huggingface.co/7ucina/yaruo-aa-base) · [Dataset](https://huggingface.co/datasets/1anon8anon1/yaruo-mlt-aa)
 
-## Showcase
-
-> **Why authentic rendering matters:** Japanese Shift_JIS AA is drawn for **proportional MS PGothic (`16px` font / `18px` line-height)**, not monospace fonts. This repository bundles the public-domain [`Saitamaar.ttf`](fonts/Saitamaar.ttf) font for both pixel-accurate 2D RoPE coordinates and PNG rendering.
-
-### `yaruo-aa-195m` (H100 v2 — `1.3187` BPC)
-
-![yaruo-aa-195m Showcase](assets/showcase_195m.png)
-
-### `yaruo-aa-63m` (A100 v1 — `1.3946` BPC)
-
-![yaruo-aa-63m Showcase](assets/showcase_63m.png)
-
----
-
-## Models & Benchmarks
-
-Evaluated on 512 non-overlapping held-out validation windows (`1,048,576` tokens):
-
-| Model | Total Params (Non-Emb) | Arch (`d` / `H` / `L` / `d_ff`) | 2D RoPE | QK-Norm | Doc-Mask | Tokens (Epochs) | Hardware & Time | Val BPC (512-win) | Char PPL | Art-Only BPC |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **`yaruo-aa-195m`** | `195.1M` (`184.1M`) | `768 / 12 / 24 / 2048` | `2d_mspgothic` (`px/5.5`) | Yes | `p=0.25` | `1.51B` (`0.91` ep) | 1× H100 SXM5 (`3.86h`) | **`1.3187`** | **`2.494`** | **`1.3526`** |
-| **`yaruo-aa-63m`** | `62.9M` (`55.6M`) | `512 / 8 / 16 / 1408` | `2d_eaw` (`1 / 2`) | No | `0.0` | `1.44B` (`0.87` ep) | 1× A100 PCIe (`3.23h`) | **`1.3946`** | **`2.629`** | **`1.4320`** |
-
-### Key Architecture & Training Choices
-- **Proportional 2D RoPE (`2d_mspgothic`):** Splits RoPE dimensions 50/50 between vertical row index `r` and horizontal pixel advance `c` measured directly from `Saitamaar.ttf` (exact MS PGothic glyph widths scaled by `1 / 5.5` so a half-width space ≈ `1.0` and a full-width space ≈ `2.0`). Replaces coarse East Asian Width (`2d_eaw`) used in the 63M v1 model and improves validation BPC by `-0.015`.
-- **Dense Transformer + Block Attention Residuals (`S_depth = 2`):** Learned depth-wise attention (`DepthMix`) over cached layer blocks (`S_depth = 2`) plus per-head sigmoid attention gating and SwiGLU FFNs.
-- **Per-Head `QK-Norm` + Mixed Document Masking (`p = 0.25`):** Enables a higher stable Muon peak learning rate (`3.5e-3`) while keeping consecutive AA poses in context 75% of the time and enforcing strict `<BOS>` document boundaries 25% of the time.
-- **Optimizer & Schedule:** Moonlight Muon (Newton–Schulz orthogonalized updates on 2D hidden weights) + AdamW (embeddings, LM head, norms) with `1 - sqrt` Warmup-Stable-Decay (`WSD`) in `bfloat16`.
-
----
+In the [Saitamaar font](fonts/Saitamaar.ttf) at 16 px, `...` spans 9 pixels and `///` spans 24. Both are three characters long. That 15-pixel difference shifts every stroke that follows. The 195M model tracks each character’s row and **horizontal position in pixels** so it can line up strokes across rows.
 
 ## Quickstart
 
-### 1. Install Dependencies
-
 ```bash
-pip install -r requirements.txt
+git clone https://github.com/7ucina/yaruo-aa-base.git
+cd yaruo-aa-base
+python3 -m pip install -r requirements.txt
 ```
 
-### 2. Sample Art (Auto-Downloads from HuggingFace)
+Draw four variations of Kuma the bear with the 195M model.
 
 ```bash
-# Default recommended settings: warm temperature + min-p (T=1.03, min_p=0.03)
-python sample.py \
-  --model 195m \
+python3 sample.py --model 195m \
   --prompt "2ch/モナー派生/クマー | クマー04（その他派生）" \
-  --seed 8000 \
-  --render outputs/kuma.png
-
-# Calm portrait preset (T=0.97, min_p=0.018)
-python sample.py \
-  --model 195m \
-  --prompt "は行/ふ/プリキュア/07スマイルプリキュア/日野あかね | 日野あかね02（別衣装）" \
-  --temperature 0.97 --min-p 0.018 --seed 8103 \
-  --render outputs/akane.png
-
-# Unconditional generation from the 63M model (omit --prompt)
-python sample.py --model 63m --temperature 1.00 --min-p 0.0 --top-p 0.99 --seed 1016 --render outputs/uncond.png
+  --n 4 --seed 8000 --max-tokens 1500 --render outputs/kuma.png
 ```
 
-> **Decoding tip:** Shift_JIS AA contains long whitespace margins where low temperatures (`T <= 0.93`) or aggressive `top_p <= 0.92` can trigger horizontal space loops. Using **`T = 1.03, min_p = 0.03`** (all-rounder) or **`T = 0.97, min_p = 0.018`** (calm portraits) breaks vertical row-copy loops while clipping glitch characters.
+**Open `outputs/kuma_1.png` through `outputs/kuma_4.png`** to see the intended spacing. The sampler also prints the text, but most terminals use a monospaced font that shifts the strokes out of place.
 
-### 3. Generate Galleries or Reproduce the Showcase
+The first run downloads the vocabulary and selected weights from Hugging Face (390 MB for 195M, 126 MB for 63M). Sampling uses CUDA when available and falls back to CPU. You can try either model without downloading the training dataset.
+
+Prompts use the dataset’s `category | mlt_name` header format. Try a [different header](generate_gallery.py), change the seed for new variations, or omit `--prompt` to let the model pick a subject.
+
+<details>
+<summary>Try the “Take it easy!!!” example</summary>
+
+This uses the prompt and seed for the opening image. The same seed can produce different drawings on CPU and GPU.
 
 ```bash
-# Sample our curated showcase gallery recipes for both models (or --showcase 195m / --showcase 63m)
-python generate_gallery.py --showcase all --out-dir outputs/showcase
-
-# Generate a fresh 8-piece gallery from either model with a custom seed
-python generate_gallery.py --model 195m --seed 1234 --out-dir outputs/my_gallery
-python generate_gallery.py --model 63m  --seed 1234 --out-dir outputs/my_gallery
+python3 sample.py --model 195m --seed 8001 \
+  --prompt "2ch/元ネタ有り/ゆっくり/ゆっくりその他 | ゆっくり：博麗霊夢と霧雨魔理沙1" \
+  --render outputs/yukkuri.png
 ```
 
-### 4. Train Either Model from Scratch
+</details>
 
-Both scripts automatically download and tokenize `1anon8anon1/yaruo-mlt-aa` into `data/` on first run:
+<details>
+<summary>Sampling settings and troubleshooting</summary>
+
+| Goal | What to try |
+| :--- | :--- |
+| Start with the defaults | `--temperature 1.03 --min-p 0.03` |
+| Draw a calmer portrait | `--temperature 0.97 --min-p 0.018` |
+| Finish a drawing marked `MAX` | Raise `--max-tokens` from the default of 950. The prompt and drawing share a 2,048-token context. |
+| Reduce repeated spaces or rows | Return to `--temperature 1.03 --min-p 0.03 --top-p 1.0`. |
+| Try the smaller model | `--model 63m` |
+
+</details>
+
+## Gallery
+
+These are hand-picked samples. Quality varies from seed to seed, which is why the quickstart draws four at once. Select any drawing to see it at full resolution.
+
+<table>
+  <tr>
+    <td width="50%" align="center"><a href="assets/showcase/02_195m_akane_portrait.png"><img src="assets/showcase/02_195m_akane_portrait.png" alt="Portrait of Akane with a side fringe"></a><br>195M · Akane, <i>Smile Precure</i></td>
+    <td width="50%" align="center"><a href="assets/showcase/01_63m_uncond_portrait.png"><img src="assets/showcase/01_63m_uncond_portrait.png" alt="Portrait with hair shaded in rows of dashes"></a><br>63M · No prompt</td>
+  </tr>
+  <tr>
+    <td align="center"><a href="assets/showcase/04_195m_kuma_bear.png"><img src="assets/showcase/04_195m_kuma_bear.png" alt="Kuma the bear beside a Japanese caption"></a><br>195M · Kuma</td>
+    <td align="center"><a href="assets/showcase/07_195m_shobon_action.png"><img src="assets/showcase/07_195m_shobon_action.png" alt="Shobon the cat firing a gun"></a><br>195M · Shobon</td>
+  </tr>
+  <tr>
+    <td align="center"><a href="assets/showcase/06_195m_dq6_chibi.png"><img src="assets/showcase/06_195m_dq6_chibi.png" alt="Chibi character with large round eyes"></a><br>195M · <i>Dragon Quest VI</i></td>
+    <td align="center"><a href="assets/showcase/08_195m_ff_character.png"><img src="assets/showcase/08_195m_ff_character.png" alt="Character in a tall hat and shaded uniform"></a><br>195M · <i>Final Fantasy</i> job</td>
+  </tr>
+</table>
+
+[195M gallery · 8 pieces](assets/showcase_195m.png) · [63M gallery · 2 pieces](assets/showcase_63m.png) · [All full-resolution PNGs](assets/showcase/)
 
 ```bash
-# Train yaruo-aa-195m (1x H100 80GB SXM5, ~3.86h, ~70 GB peak VRAM)
-./scripts/train_195m.sh
+# Run both galleries with the original prompts, seeds and settings
+python3 generate_gallery.py --showcase all --out-dir outputs/showcase
 
-# Train yaruo-aa-63m (1x A100 80GB PCIe, ~3.23h, ~20 GB peak VRAM)
-./scripts/train_63m.sh
-
-# Or customize any hyperparameter directly via train.py (e.g. smaller GPU with --grad-ckpt)
-python train.py --preset 195m --batch-size 8 --grad-accum 4 --grad-ckpt
+# Draw eight new pieces
+python3 generate_gallery.py --model 195m --seed 1234 --out-dir outputs/my_gallery
 ```
 
----
+Each run saves individual PNGs, a grid and the generated text. The [renderer](src/render.py) uses Saitamaar at 16 px with 18 px line spacing to match MS PGothic proportions.
 
-## Repository Structure
+## How it works
 
-```text
-yaruo-aa-base/
-├── train.py                  # Unified trainer (--preset 195m | 63m)
-├── sample.py                 # Fast batched KV-cached sampler with HF auto-download
-├── generate_gallery.py       # Custom gallery generator & --showcase mode
-├── scripts/
-│   ├── train_195m.sh         # Exact yaruo-aa-195m (H100 v2) training script
-│   └── train_63m.sh          # Exact yaruo-aa-63m (A100 v1) training script
-├── src/
-│   ├── model.py              # 2D-RoPE Dense Transformer + Block AttnRes + QK-Norm
-│   ├── optimizer.py          # Moonlight Muon + AdamW + WSD LR schedules
-│   ├── data.py               # Dataset builder (1anon8anon1/yaruo-mlt-aa) & prefetch loader
-│   └── render.py             # Authentic Saitamaar (16px/18px) PNG & grid renderer
-├── fonts/
-│   └── Saitamaar.ttf         # Public-domain MS PGothic-compatible AA font
-├── assets/
-│   ├── showcase_195m.png     # Curated 8-piece 195M showcase grid
-│   ├── showcase_63m.png      # Curated 2-piece 63M showcase grid
-│   └── showcase/             # Individual full-resolution showcase PNGs
-├── requirements.txt
-└── LICENSE
+Each piece is a sequence of characters. The model reads a header, a separator and the art itself. Its vocabulary contains 7,120 characters and four special tokens.
+
+- **2D positions.** Each attention head splits its rotary position embeddings (RoPE) evenly between row and column. Two strokes can sit directly above one another even if they’re 80 characters apart in the sequence. The 195M model measures columns using Saitamaar glyph widths. The 63M model assigns each character one or two units.
+- **Attention across depth.** `DepthMix` lets each layer learn how to combine earlier blocks’ outputs with the current residual.
+- **Document masking.** In 25% of microbatches, the 195M model blocks attention across piece boundaries. In the rest, it can see earlier pieces, often other poses of the same character.
+- **Optimization.** Muon updates the hidden weight matrices. AdamW updates the embeddings, output head and normalization parameters.
+
+<details>
+<summary>Architecture and training settings</summary>
+
+| Setting | 195M | 63M |
+| :--- | :--- | :--- |
+| Total parameters | 195.1M | 62.9M |
+| Non-embedding parameters | 184.1M | 55.6M |
+| Layers / heads | 24 / 12 | 16 / 8 |
+| Model / feed-forward width | 768 / 2,048 | 512 / 1,408 |
+| Column unit | Saitamaar pixels ÷ 5.5 | East Asian Width (1 or 2) |
+| QK normalization | Per head | None |
+| Document masking | 25% of microbatches | None |
+| Training tokens | 1.51B | 1.44B |
+| Peak learning rate | 0.0035 | 0.0030 |
+| Final decay | Square root | Linear |
+
+Both models use SwiGLU feed-forward layers, sigmoid attention gates and two layers per `DepthMix` block. See the [model](src/model.py), [optimizer](src/optimizer.py) and [training presets](train.py).
+
+</details>
+
+## Results
+
+| Model | Bits per character | Art-only BPC | Character perplexity |
+| :--- | ---: | ---: | ---: |
+| [195M](https://huggingface.co/7ucina/yaruo-aa-base/blob/main/yaruo-aa-195m/eval_summary.json) | **1.3187** | **1.3526** | **2.494** |
+| [63M](https://huggingface.co/7ucina/yaruo-aa-base/blob/main/yaruo-aa-63m/eval_summary.json) | 1.3946 | 1.4320 | 2.629 |
+
+Lower is better for all three metrics. The art-only score measures bits per character (BPC) without the headers. The linked evaluations cover 512 windows of 2,048 tokens each from held-out source files (1,048,576 tokens total).
+
+The 195M model scored better on all three metrics. The models differ in size, position encoding and training setup, so this comparison can’t isolate the effect of pixel-based positions.
+
+## Training
+
+The [yaruo-mlt-aa dataset](https://huggingface.co/datasets/1anon8anon1/yaruo-mlt-aa) contains **1,381,069 pieces** and 1.66 billion characters. The [preprocessing script](src/data.py) keeps **1,223,470 pieces** with at least two lines and at most 16,384 characters. It holds out about 2% of source files for validation.
+
+Choose one command. On first run, the script downloads and tokenizes the dataset into `data/`. Checkpoints go under `runs/`.
+
+| Command | GPU | Time | Peak VRAM |
+| :--- | :--- | ---: | ---: |
+| [`./scripts/train_195m.sh`](scripts/train_195m.sh) | 1× H100 SXM5 80 GB | 3.86 h | ~70 GB |
+| [`./scripts/train_63m.sh`](scripts/train_63m.sh) | 1× A100 PCIe 80 GB | 3.23 h | ~20 GB |
+
+Both scripts forward extra flags to [train.py](train.py). Training evaluates on 96 windows by default. Add `--val-windows 512` to match the window count in [Results](#results).
+
+To reduce activation memory while keeping the same effective batch size, use gradient checkpointing and accumulate gradients across four microbatches.
+
+```bash
+./scripts/train_195m.sh --batch-size 8 --grad-accum 4 --grad-ckpt
 ```
 
----
+## Credits and license
 
-## Credits & License
-
-- **Code & Weights:** [Apache License 2.0](LICENSE)
-- **Dataset:** [`1anon8anon1/yaruo-mlt-aa`](https://huggingface.co/datasets/1anon8anon1/yaruo-mlt-aa)
-- **Font:** [`Saitamaar.ttf`](https://github.com/asciiart-development/SaitamaarFont) (Public Domain / CC0 MS PGothic-compatible AA font)
+- **Code and weights** are released under the [Apache License 2.0](LICENSE).
+- **Artwork** was drawn by anonymous 2channel and 5channel artists and collected by the volunteers of やる夫スレ用MLT収集所. The [dataset card](https://huggingface.co/datasets/1anon8anon1/yaruo-mlt-aa#caveats) notes that the art has no explicit license, many pieces depict copyrighted characters, and the collection includes an adult category.
+- **[Saitamaar](https://github.com/asciiart-development/SaitamaarFont)** by keage provides the MS PGothic-compatible glyph widths used for rendering and for the 195M model’s horizontal positions.
