@@ -127,7 +127,15 @@ Both models use SwiGLU feed-forward layers, sigmoid attention gates and two laye
 
 Lower is better for all three metrics. The art-only score measures bits per character (BPC) without the headers. The linked evaluations cover 512 windows of 2,048 tokens each from held-out source files (1,048,576 tokens total).
 
-The 195M model scored better on all three metrics. The models differ in size, position encoding and training setup, so this comparison can’t isolate the effect of pixel-based positions.
+**Do pixel widths help?** In a separate ablation, we trained the same 20.9M-parameter model for 16,384,000 tokens per run (seed 42) and evaluated it on 96 validation windows. We varied only how 2D RoPE measures horizontal position.
+
+| Horizontal position | Validation BPC | Art-only BPC |
+| :--- | ---: | ---: |
+| East Asian Width | 1.8720 | 1.8757 |
+| Saitamaar pixels ÷ 8 | 1.8507 | 1.8520 |
+| Saitamaar pixels ÷ 5.5 | **1.8407** | **1.8439** |
+
+The 195M model uses the same 5.5 divisor. The gain above was measured at 20.9M parameters. The two released models also differ in size and training setup.
 
 ## Training
 
